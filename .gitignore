@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+*.xlsx
+*.csv
+.ggsel_playwright_profile/
+.ggsel_progress*.jsonl
+.ggsel_runtime/
+*.log
+.DS_Store
