@@ -25,7 +25,6 @@ BASE_DESCRIPTION_RU = """🎮 Премиальный доступ к играм 
 • вежливый сервис и внимательное отношение к каждому заказу
 
 📦 Форматы доступа:
-Внимание! В обоих вариантах игра Ваша навсегда!
 
 🔹 П2 — выгодный вариант для быстрого старта
 Игра запускается с выданного профиля. Это отличный выбор, если вам важна минимальная цена и возможность начать играть как можно быстрее.
@@ -69,7 +68,7 @@ BASE_DESCRIPTION_RU = """🎮 Премиальный доступ к играм 
 💎 Премиальный сервис, большой выбор, быстрая выдача и более 1000 игр в наличии
 Выбирайте подходящий формат доступа и начинайте играть без лишних ожиданий."""
 
-BASE_DESCRIPTION_EN = """🎮 Premium PlayStation game access FOREVER
+BASE_DESCRIPTION_EN = """🎮 Premium PlayStation game access
 Choose from 1000+ games available with fast delivery, clear instructions, and attentive support at every stage.
 We make the whole process smooth and convenient: quick account delivery, detailed guidance, and full seller assistance until your game is installed and ready to launch.
 
@@ -81,7 +80,6 @@ We make the whole process smooth and convenient: quick account delivery, detaile
 • premium service and careful assistance with every order
 
 📦 Access formats:
-Attention! In both formats the game is yours FOREVER
 
 🔹 P2 — best value for a fast start
 The game is played on the provided profile. This is the ideal option if you want the lowest price and quick access.

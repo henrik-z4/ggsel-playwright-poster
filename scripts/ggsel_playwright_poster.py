@@ -29,6 +29,8 @@ DEFAULT_PROGRESS_FILE = Path(".ggsel_progress.jsonl")
 DEFAULT_PARAM_DIR = Path(".ggsel_runtime/params")
 DEFAULT_SCREENSHOT_DIR = Path(".ggsel_runtime/failures")
 DEFAULT_MANUAL_OUTPUT = Path(".ggsel_manual_needed.xlsx")
+DEFAULT_NO_CATEGORY_OUTPUT = Path(".ggsel_without_category.xlsx")
+DEFAULT_CATEGORY_MAP = Path(".ggsel_category_map.json")
 DEFAULT_START_AFTER = "👾 Disney Dreamlight Valley PS4/PS5 П2 П3"
 BASE_URL = "https://seller.ggsel.com"
 
@@ -66,6 +68,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--param-dir", type=Path, default=DEFAULT_PARAM_DIR)
     parser.add_argument("--screenshot-dir", type=Path, default=DEFAULT_SCREENSHOT_DIR)
     parser.add_argument("--manual-output", type=Path, default=DEFAULT_MANUAL_OUTPUT)
+    parser.add_argument("--no-category-output", type=Path, default=DEFAULT_NO_CATEGORY_OUTPUT)
+    parser.add_argument("--category-map", type=Path, default=DEFAULT_CATEGORY_MAP)
     parser.add_argument("--limit", type=int, default=0, help="0 means no limit.")
     parser.add_argument(
         "--start-after-title",
@@ -92,6 +96,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=4,
         help="Attempts per offer before marking it as error.",
+    )
+    parser.add_argument(
+        "--category-mode",
+        choices=("auto", "manual"),
+        default="auto",
+        help="auto: choose category through API, manual: wait for you to pick it in browser.",
     )
     return parser.parse_args()
 
@@ -167,19 +177,48 @@ def append_progress(path: Path, payload: dict) -> None:
         handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
+def load_category_map(path: Path) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {}
+
+
+def save_category_map(path: Path, category_map: dict[str, dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(category_map, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+
+
 def write_manual_queue(path: Path, rows: Iterable[OfferRow], progress: dict[str, dict]) -> None:
     failed_statuses = {"skipped", "error"}
+    write_status_queue(path, rows, progress, statuses=failed_statuses, sheet_name="Manual")
+
+
+def write_no_category_queue(path: Path, rows: Iterable[OfferRow], progress: dict[str, dict]) -> None:
+    write_status_queue(path, rows, progress, statuses={"no_category"}, sheet_name="NoCategory")
+
+
+def write_status_queue(
+    path: Path,
+    rows: Iterable[OfferRow],
+    progress: dict[str, dict],
+    *,
+    statuses: set[str],
+    sheet_name: str,
+) -> None:
     indexed_rows = {row.title_ru: row for row in rows}
     pending = [
         indexed_rows[title]
         for title, payload in progress.items()
-        if payload.get("status") in failed_statuses and title in indexed_rows
+        if payload.get("status") in statuses and title in indexed_rows
     ]
     pending.sort(key=lambda row: row.sheet_row)
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "Manual"
+    ws.title = sheet_name
     ws.append(
         [
             "status",
@@ -242,6 +281,7 @@ def filtered_rows(
 ) -> list[OfferRow]:
     selected: list[OfferRow] = []
     start_after_pending = bool(start_after_title)
+    terminal_statuses = {"created", "skipped", "no_category"}
     for row in rows:
         if not include_review and row.status != "ready":
             continue
@@ -249,7 +289,7 @@ def filtered_rows(
             if row.title_ru == start_after_title:
                 start_after_pending = False
             continue
-        if row.title_ru in progress and progress[row.title_ru].get("status") in {"created", "skipped"}:
+        if row.title_ru in progress and progress[row.title_ru].get("status") in terminal_statuses:
             continue
         selected.append(row)
         if limit and len(selected) >= limit:
@@ -353,8 +393,129 @@ def choose_category(page: Page, row: OfferRow) -> bool:
     return False
 
 
+def choose_category_from_map(page: Page, category_map: dict[str, dict], row: OfferRow) -> bool:
+    payload = get_category_map_entry(category_map, row)
+    if not payload:
+        return False
+    raw_path = payload.get("path") or []
+    try:
+        path = [int(part) for part in raw_path]
+    except (TypeError, ValueError):
+        return False
+    set_category_path(page, path)
+    page.wait_for_timeout(400)
+    category_value = page.locator("#categories").get_attribute("value") or ""
+    return category_value == ",".join(str(part) for part in path)
+
+
+def current_category_value(page: Page) -> str:
+    return (page.locator("#categories").get_attribute("value") or "").strip()
+
+
+def current_category_text(page: Page) -> str:
+    return page.locator("#categories").inner_text().strip()
+
+
+def is_category_selected(page: Page) -> bool:
+    value = current_category_value(page)
+    category_text = current_category_text(page)
+    return len([part for part in value.split(",") if part.strip()]) >= 4 or "PlayStation" in category_text
+
+
+def wait_for_manual_category(page: Page, row: OfferRow) -> str:
+    print(
+        "\n".join(
+            [
+                f"[category] {row.title_ru}",
+                f"  primary: {row.category_primary}",
+                f"  secondary: {row.category_secondary or '-'}",
+                "  выбери категорию в браузере вручную.",
+                "  Enter/c = продолжить, s = нет категории, q = остановить прогон",
+            ]
+        ),
+        flush=True,
+    )
+    page.bring_to_front()
+    while True:
+        answer = input("> ").strip().lower()
+        if answer in {"", "c", "с"}:
+            if not is_category_selected(page):
+                print("Категория пока не выбрана. Выбери ее в браузере или нажми s/q.", flush=True)
+                continue
+            print(f"[category] selected: {current_category_text(page)}", flush=True)
+            return "continue"
+        if answer in {"s", "ы"}:
+            return "skip"
+        if answer in {"q", "й"}:
+            return "quit"
+        print("Непонятная команда. Используй Enter/c, s или q.", flush=True)
+
+
+def selected_category_path(page: Page) -> list[int]:
+    value = current_category_value(page)
+    path: list[int] = []
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            path.append(int(part))
+        except ValueError:
+            continue
+    return path
+
+
 def normalize_category_title(value: str) -> str:
     return re.sub(r"[^a-zа-я0-9]+", "", value.lower(), flags=re.IGNORECASE)
+
+
+def title_without_emoji(value: str) -> str:
+    return re.sub(r"^👾\s*", "", value).strip()
+
+
+def category_map_keys(row: OfferRow) -> list[str]:
+    raw_values = [
+        row.category_primary,
+        row.category_secondary,
+        title_without_emoji(row.title_ru),
+        title_without_emoji(row.title_en),
+    ]
+    keys: list[str] = []
+    seen: set[str] = set()
+    for value in raw_values:
+        normalized = normalize_category_title(value or "")
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            keys.append(normalized)
+    return keys
+
+
+def get_category_map_entry(category_map: dict[str, dict], row: OfferRow) -> Optional[dict]:
+    for key in category_map_keys(row):
+        payload = category_map.get(key)
+        if payload:
+            return payload
+    return None
+
+
+def record_category_map(
+    category_map: dict[str, dict],
+    row: OfferRow,
+    *,
+    path: list[int],
+    display: str,
+    source: str,
+) -> None:
+    payload = {
+        "path": path,
+        "display": display,
+        "source": source,
+        "title_ru": row.title_ru,
+        "category_primary": row.category_primary,
+        "category_secondary": row.category_secondary,
+    }
+    for key in category_map_keys(row):
+        category_map[key] = payload
 
 
 def fetch_json(page: Page, url: str) -> dict:
@@ -442,9 +603,45 @@ def set_category_path(page: Page, path: list[int]) -> None:
     )
 
 
-def set_step1(page: Page, row: OfferRow) -> None:
-    if not choose_category(page, row):
+def set_step1(
+    page: Page,
+    row: OfferRow,
+    *,
+    category_mode: str,
+    category_map: dict[str, dict],
+    category_map_path: Path,
+) -> str:
+    category_selected = choose_category_from_map(page, category_map, row)
+
+    if not category_selected and category_mode == "auto":
+        category_selected = choose_category(page, row)
+        if category_selected:
+            record_category_map(
+                category_map,
+                row,
+                path=selected_category_path(page),
+                display=current_category_text(page),
+                source="auto_api",
+            )
+            save_category_map(category_map_path, category_map)
+
+    if not category_selected and category_mode == "auto":
         raise LookupError(f"Category not found for {row.title_ru}")
+
+    if not category_selected and category_mode == "manual":
+        decision = wait_for_manual_category(page, row)
+        if decision != "continue":
+            return decision
+        record_category_map(
+            category_map,
+            row,
+            path=selected_category_path(page),
+            display=current_category_text(page),
+            source="manual",
+        )
+        save_category_map(category_map_path, category_map)
+    elif category_selected and category_mode == "manual":
+        print(f"[category] reused from map: {current_category_text(page)}", flush=True)
 
     select_language_tab(page, "RU")
     page.locator("#titleRu").fill(row.title_ru)
@@ -474,6 +671,7 @@ def set_step1(page: Page, row: OfferRow) -> None:
         segmented.nth(0).check(force=True)
 
     click_next(page)
+    return "continue"
 
 
 def select_language_tab(page: Page, label: str) -> None:
@@ -661,10 +859,28 @@ def publish_offer(
     row: OfferRow,
     *,
     args: argparse.Namespace,
+    category_map: dict[str, dict],
 ) -> dict:
     params_csv = generate_params_csv(row, args.param_dir)
     open_create_form(page)
-    set_step1(page, row)
+    step1_result = set_step1(
+        page,
+        row,
+        category_mode=args.category_mode,
+        category_map=category_map,
+        category_map_path=args.category_map,
+    )
+    if step1_result == "skip":
+        return {
+            "title_ru": row.title_ru,
+            "status": "no_category",
+            "sheet_row": row.sheet_row,
+            "reason": "Manual skip: category missing in GGSel",
+            "url": page.url,
+            "source_rows": row.source_rows,
+        }
+    if step1_result == "quit":
+        raise KeyboardInterrupt
     set_step2(page, row, params_csv)
     set_step3(page, row, dry_run=args.dry_run)
     return {
@@ -689,8 +905,11 @@ def save_failure_artifacts(page: Page, row: OfferRow, screenshot_dir: Path) -> O
 
 def run() -> int:
     args = parse_args()
+    if args.category_mode == "manual" and args.headless:
+        raise SystemExit("--category-mode manual requires a visible browser, remove --headless.")
     rows = load_rows(args.input, args.sheet)
     progress = read_progress(args.progress_file)
+    category_map = load_category_map(args.category_map)
     queue = filtered_rows(
         rows,
         start_after_title=args.start_after_title,
@@ -721,11 +940,18 @@ def run() -> int:
                 last_error: Optional[Exception] = None
                 for attempt in range(1, args.max_attempts + 1):
                     try:
-                        payload = publish_offer(page, row, args=args)
+                        payload = publish_offer(page, row, args=args, category_map=category_map)
                         append_progress(args.progress_file, payload)
                         progress[row.title_ru] = payload
-                        print(f"[offer] success {row.title_ru} -> {payload['url']}", flush=True)
+                        write_no_category_queue(args.no_category_output, rows, progress)
+                        if payload["status"] == "no_category":
+                            print(f"[offer] no category {row.title_ru}", flush=True)
+                        else:
+                            print(f"[offer] success {row.title_ru} -> {payload['url']}", flush=True)
                         break
+                    except KeyboardInterrupt:
+                        print("[run] stopped by user during manual category selection.", flush=True)
+                        return 130
                     except LookupError as exc:
                         payload = {
                             "title_ru": row.title_ru,
@@ -737,6 +963,7 @@ def run() -> int:
                         append_progress(args.progress_file, payload)
                         progress[row.title_ru] = payload
                         write_manual_queue(args.manual_output, rows, progress)
+                        write_no_category_queue(args.no_category_output, rows, progress)
                         print(f"[offer] skipped {row.title_ru}: {exc}", flush=True)
                         last_error = None
                         break
@@ -760,9 +987,12 @@ def run() -> int:
                     append_progress(args.progress_file, payload)
                     progress[row.title_ru] = payload
                     write_manual_queue(args.manual_output, rows, progress)
+                    write_no_category_queue(args.no_category_output, rows, progress)
                     print(f"[offer] error {row.title_ru}: {last_error!r}", flush=True)
         finally:
             write_manual_queue(args.manual_output, rows, progress)
+            write_no_category_queue(args.no_category_output, rows, progress)
+            save_category_map(args.category_map, category_map)
             if args.dry_run:
                 print("Dry run finished. Browser context stays useful only while this process is running.", flush=True)
             context.close()

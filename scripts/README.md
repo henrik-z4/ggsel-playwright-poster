@@ -1,228 +1,64 @@
-# Вспомогательные скрипты
+# scripts
 
-Этот каталог содержит вспомогательные скрипты для настройки и конфигурации проекта Digiseller Poster.
+коротко, чтобы не копаться как проклятый.
 
-## Скрипты
+## главный сценарий
 
-### `generate_api_key.py`
-**Назначение**: Генерирует или проверяет рабочий `api_key` Digiseller.
+1. `ggsel_seed_progress_from_live_offers.py`
 
-**Быстрый старт**:
+собирает progress из уже опубликованных товаров в кабинете GGSel. нужен, чтобы скрипт не создавал дубли.
+
+2. `ggsel_build_category_map.py`
+
+ничего не публикует. только помогает пройти категории: если категория нашлась сама, пишет ее в `.ggsel_category_map.json`; если не нашлась, дает выбрать руками и тоже сохраняет.
+
+3. `ggsel_playwright_poster.py`
+
+боевой постинг. берет таблицу, progress и category map, потом создает товары через браузер.
+
+## подготовка таблиц
+
+- `build_ggsel_automation_sheet.py` — собрать таблицу под автоматический постинг
+- `build_ggsel_manual_sheet.py` — собрать полную таблицу для ручной работы
+- `build_ggsel_quick_sheet.py` — собрать короткую таблицу с названиями и ценами
+
+## ручная помощь
+
+- `mac_text_expander.py` — автозамена текста на macOS
+- `run_text_expander.command` — запуск expander двойным кликом
+
+## порядок, который обычно нужен
+
 ```bash
-cd scripts
-python generate_api_key.py          # обновить api_key
-python generate_api_key.py --check  # проверить актуальность текущего ключа
+./.venv/bin/python -u scripts/ggsel_seed_progress_from_live_offers.py \
+  --input ggsel_automation_upload.xlsx \
+  --profile-dir /tmp/ggsel-playwright-profile \
+  --output .ggsel_progress_seeded_from_live.jsonl \
+  --report .ggsel_live_offer_titles.json
+
+./.venv/bin/python -u scripts/ggsel_build_category_map.py \
+  --input ggsel_automation_upload.xlsx \
+  --profile-dir /tmp/ggsel-playwright-profile \
+  --publish-progress .ggsel_progress_seeded_from_live.jsonl \
+  --map-progress .ggsel_category_map_progress.jsonl \
+  --category-map .ggsel_category_map.json \
+  --no-category-output .ggsel_without_category.xlsx \
+  --start-after-title '' \
+  --include-review
+
+./.venv/bin/python -u scripts/ggsel_playwright_poster.py \
+  --input ggsel_automation_upload.xlsx \
+  --profile-dir /tmp/ggsel-playwright-profile \
+  --progress-file .ggsel_progress_seeded_from_live.jsonl \
+  --manual-output .ggsel_manual_needed.xlsx \
+  --no-category-output .ggsel_without_category.xlsx \
+  --category-map .ggsel_category_map.json \
+  --param-dir .ggsel_runtime/params \
+  --screenshot-dir .ggsel_runtime/failures \
+  --start-after-title '' \
+  --include-review \
+  --category-mode auto \
+  --headless
 ```
 
-**Требования**:
-- Заполненный `../config.json` с `seller_id` и `token`
-- Интернет-соединение
-
-**Особенности**:
-- Использует общий клиент `digiseller.api` для авторизации и обработки ошибок
-- При успешной авторизации автоматически сохраняет `api_key` в `config.json`
-- В режиме `--check` выполняет тестовый вызов `/api/seller-goods`
-
----
-### `mac_text_expander.py`
-**Назначение**: Глобальная автозамена текстовых шорткатов в macOS для ручного постинга на GGSel.
-
-**Быстрый старт**:
-```bash
-cd scripts
-python -m pip install -r ../requirements.txt
-python mac_text_expander.py
-```
-
-**Что делает**:
-- слушает ввод с клавиатуры глобально
-- ждет ввод шортката и `Space`
-- удаляет шорткат и вставляет готовый текст через буфер обмена
-- поддерживает многострочные RU/EN описания, параметры и инструкции
-
-**Важные условия**:
-- macOS должна выдать права `Accessibility` и `Input Monitoring`
-- скрипт нужно держать запущенным в фоне, пока вы вручную создаете товары
-
-**Доступные шорткаты**:
-- `оп` → описание RU
-- `des` → описание EN
-- `вар` / `var`
-- `п2` / `п3`
-- `p2` / `p3`
-- `пл` / `pl`
-- `ps4` / `ps5`
-- `инс` / `ins`
-
----
-### `build_ggsel_quick_sheet.py`
-**Назначение**: Делает упрощенную Excel-таблицу для ручного постинга, где остаются только названия и цены.
-
-**Быстрый старт**:
-```bash
-cd scripts
-python build_ggsel_quick_sheet.py
-```
-
-**Что делает**:
-- берет данные из `../ggsel_manual_upload.xlsx`
-- создает `../ggsel_quick_upload.xlsx`
-- добавляет `👾` в начало RU/EN названий
-- оставляет только название, цену П2, модификатор П3, примечание и исходные строки
-
----
-### `ggsel_playwright_poster.py`
-**Назначение**: Боевой Playwright-скрипт для массового добавления товаров в GGSel через браузер.
-
-**Быстрый старт**:
-```bash
-cd /Users/henrik/Documents/Coding/digiseller_parser_v2
-./.venv/bin/python -m pip install -r requirements.txt
-./.venv/bin/python -m playwright install chromium
-./.venv/bin/python scripts/ggsel_playwright_poster.py
-```
-
-**Что делает**:
-- открывает `seller.ggsel.com` в persistent browser profile
-- ждет ручной логин, если профиль еще не авторизован
-- берет строки из `../ggsel_automation_upload.xlsx`
-- стартует после `👾 Disney Dreamlight Valley PS4/PS5 П2 П3`
-- создает товар через мастер `Основные данные -> Установка цены -> Настройка выдачи`
-- ищет категорию только по пути `Игры -> [название] -> Аккаунты -> PlayStation`
-- если такой ветки нет, пропускает товар
-- использует CSV-импорт параметров вместо ручного создания вариантов
-- пишет прогресс в `../.ggsel_progress.jsonl`
-
-**Полезные опции**:
-- `--dry-run` — заполнить форму и остановиться перед публикацией
-- `--include-review` — брать строки со статусами `review` / `review_price`
-- `--limit 10` — обработать только первые 10 строк очереди
-- `--start-after-title ""` — начать с самого начала без пропуска первых товаров
-
----
-
-### `export_goods.py`
-**Назначение**: Выгружает каталог товаров продавца в JSON-снимок.
-
-**Быстрый старт**:
-```bash
-cd scripts
-python export_goods.py --rows 200 --pretty
-```
-
-**Опции**:
-- `--rows` — количество товаров на страницу (по умолчанию 100, максимум 1000)
-- `--max-pages` — ограничение на число страниц для выборки
-- `--output` — путь к результирующему файлу (по умолчанию `seller-goods-<timestamp>.snapshot.json`)
-- `--pretty` — форматированный JSON для ручного анализа
-
-**Что делает**:
-- Вызывает `POST /api/seller-goods` с активным `api_key`
-- Склеивает все страницы и добавляет таймстамп `fetched_at`
-- Сохраняет файл в корень репозитория (игнорируется Git’ом)
-
-## Порядок запуска
-
-1. Сгенерируйте или обновите `api_key`: `python generate_api_key.py`
-2. Выгрузите список товаров для базового отчёта: `python export_goods.py --pretty`
-3. Выгрузите дерево категорий: `python export_categories.py --pretty`
-4. Выгрузите детали товаров: `python export_product_details.py ../seller-goods-<timestamp>.snapshot.json --pretty --max-products 10`
-
-## Примечания
-
-- Все скрипты подразумевают запуск из каталога `scripts/`
-- Файл `../config.json` не должен попадать в репозиторий; используйте шаблон `config-template.json`
-- Снимки и экспортные файлы игнорируются Git’ом (см. `.gitignore`)
-
----
-### `export_categories.py`
-**Назначение**: Выгружает дерево категорий продавца в JSON-снимок.
-
-**Быстрый старт**:
-```bash
-cd scripts
-python export_categories.py --pretty
-```
-
-**Опции**:
-- `--category-id` — ID категории для выборки (0 для всех категорий, по умолчанию 0)
-- `--lang` — язык названий категорий (`ru-RU` или `en-US`, по умолчанию `ru-RU`)
-- `--output` — путь к результирующему файлу (по умолчанию `categories-<timestamp>.snapshot.json`)
-- `--pretty` — форматированный JSON для ручного анализа
-
-**Что делает**:
-- Вызывает `GET /api/categories` с `seller_id`
-- Добавляет метаданные `fetched_at` и `query_params`
-- Сохраняет файл в корень репозитория (игнорируется Git'ом)
-
----
-
-### `export_product_details.py`
-**Назначение**: Выгружает детальную информацию и параметры для каждого товара из снимка `seller-goods`.
-
-**Быстрый старт**:
-```bash
-cd scripts
-# Сначала выгрузите список товаров
-python export_goods.py --pretty
-# Затем выгрузите детали для всех товаров
-python export_product_details.py ../seller-goods-<timestamp>.snapshot.json --pretty
-```
-
-**Опции**:
-- `goods_snapshot` — путь к файлу со снимком товаров (обязательный)
-- `--output-dir` — директория для хранения детальных снимков (по умолчанию `product-details/`)
-- `--max-products` — ограничение на количество товаров для выборки
-- `--currency` — валюта для данных товара (`USD`, `RUB`, `EUR`, `UAH`; по умолчанию `RUB`)
-- `--lang` — язык данных товара (`ru-RU` или `en-US`, по умолчанию `ru-RU`)
-- `--pretty` — форматированный JSON для ручного анализа
-
-**Что делает**:
-- Считывает ID товаров из снимка `seller-goods`
-- Для каждого товара вызывает:
-  - `GET /api/products/{product_id}/data` — детальная информация о товаре
-  - `GET /api/products/options/list/{product_id}` — параметры товара
-- Сохраняет каждый ответ в отдельный файл `product-{id}-data.snapshot.json` и `product-{id}-options.snapshot.json`
-- Создает директорию `product-details/` (игнорируется Git'ом)
-
----
-
-### `export_to_excel.py`
-**Назначение**: Экспортирует JSON-снимок товаров в многостраничный Excel-файл.
-
-**Быстрый старт**:
-```bash
-cd scripts
-python export_to_excel.py ../seller-goods-20231015.snapshot.json --validate
-```
-
-**Опции**:
-- `input` — путь к JSON-снимку (обязательный параметр)
-- `--output` — путь к результирующему Excel-файлу (по умолчанию `products-<timestamp>.xlsx`)
-- `--validate` — проверить данные перед записью (рекомендуется)
-
-**Что делает**:
-- Загружает JSON-снимок и нормализует данные через лёгкие модели (`digiseller.export_models`)
-- Создаёт многостраничный Excel-файл со следующими листами:
-  - Products — основная информация о товарах
-  - Categories — категории товаров
-  - Options — параметры товаров
-  - OptionVariants — варианты параметров
-  - Statistics — статистика продаж и отзывов
-  - Sellers — информация о продавцах
-- Валидирует схему данных и типы колонок (при использовании `--validate`)
-- Сохраняет результат в Excel-файл
-
-**Дополнительная документация**: См. `../EXCEL_EXPORT.md` для полного описания колонок и примеров использования.
-
-**Полный workflow**:
-```bash
-# 1. Сгенерируйте или обновите api_key
-python generate_api_key.py
-
-# 2. Выгрузите список товаров
-python export_goods.py --rows 200 --pretty --output ../products.snapshot.json
-
-# 3. Экспортируйте данные в Excel с валидацией
-python export_to_excel.py ../products.snapshot.json --validate --output ../products.xlsx
-```
+если логин слетел, запусти без `--headless`, войди в кабинет и продолжай.
